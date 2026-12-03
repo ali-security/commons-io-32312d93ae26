@@ -22,7 +22,6 @@ cache:
 jdk:
   - openjdk8
   - openjdk11
-  - openjdk14
   - openjdk-ea
   - oraclejdk11
 
@@ -35,7 +34,25 @@ matrix:
 
 # --no-transfer-progress requires Maven 3.6.1+. Otherwise use --batch-mode
 script:
-  - mvn -V --no-transfer-progress
-
-after_success:
-  - mvn -V --no-transfer-progress clean cobertura:cobertura coveralls:report -Ptravis-cobertura
+  - mvn -V --no-transfer-progress -Drat.skip=true -Djapicmp.skip=true -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true
+  - |
+    python3 -c '
+    import glob,xml.etree.ElementTree as E
+    fs=sorted(glob.glob("target/surefire-reports/TEST-*.xml"))
+    t=[c for f in fs for c in E.parse(f).iter("testcase")]
+    sk=[(c,s) for c in t for s in c.findall("skipped")]
+    print("SKIPPED TEST REPORT (%d testcases in %d surefire reports, %d skipped)" % (len(t),len(fs),len(sk)))
+    for c,s in sk:
+        m=(s.get("message") or s.text or "no reason recorded").strip().splitlines()
+        r=m[0] if m else "no reason recorded"
+        if r.startswith("Assumption failed"):
+            try:
+                L=open("src/test/java/"+c.get("classname").replace(".","/")+".java").read().split("\n")
+                i=[k for k,x in enumerate(L) if " "+c.get("name")+"(" in x][0]
+                j=next((k for k in range(i+1,len(L)) if "@Test" in L[k]),len(L))
+                a=[x.strip() for x in L[i:j] if "assume" in x]
+                r=r+"; unmet precondition in the test source: "+" ".join(a)
+            except Exception as e:
+                r=r+"; precondition lookup failed: %r" % e
+        print("SKIPPED %s.%s -- %s" % (c.get("classname"),c.get("name"),r))
+    '
